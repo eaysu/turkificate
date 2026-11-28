@@ -366,19 +366,63 @@ def _roman_to_int(value: str) -> int | None:
 
 @register
 class RomanNumeralNormalizer(Normalizer):
-    """Read canonical Roman ordinals in unambiguous contextual forms."""
+    """Read canonical Roman ordinals in unambiguous contextual forms.
+
+    Contexts: before a capitalised word (``IV. Murat``); before the century word with any Turkish ending or
+    plural (``XX. yüzyılda``, ``XIX. yüzyıllarda``, ``XX yüzyıl``, ``XX.yüzyıl``, ``XX. yy``), also two in a row
+    (``XIX. ve XX. yüzyıllarda``) and in lower case when the period is there (``xx. yüzyıl``); and with an ordinal
+    suffix (``XX'nci``, ``IV'üncü``). A century is at most 99, a lower-case one at most 30.
+    """
 
     name = "roman_numerals"
 
+    _ROMAN = r"[IVXLCDM]+"
+    _CENTURY_WORD = r"(?:[Yy]üzyıl\w*|YÜZYIL\w*|yy\b|YY\b)"
+    _ORDINAL_SUFFIX = r"(?:inci|ıncı|uncu|üncü|nci|ncı|ncu|ncü)"
+
     def configure(self, **options):
-        self._period = re.compile(r"(?<![A-Z])([IVXLCDM]+)\.(?=\s+[A-ZÇĞİÖŞÜ])")
-        self._century = re.compile(r"(?<![A-Z])([IVXLCDM]+)\.(?=\s+yüzyıl\b)")
+        roman, century = self._ROMAN, self._CENTURY_WORD
+        self._period = re.compile(rf"(?<![A-Z])({roman})\.(?=\s+[A-ZÇĞİÖŞÜ])")
+        # XIX. ve XX. yüzyıllarda: the first numeral of a pair that ends in a century
+        self._chain = re.compile(rf"(?<!\w)({roman})\.(?=\s+(?:ve|veya|ile|ya da)\s+{roman}\.?\s*{century})")
+        # XX. yüzyılda / XX.yüzyıl / XX yüzyıl
+        self._century = re.compile(rf"(?<!\w)({roman})(?:\.(\s*)|(\s+))(?={century})")
+        self._century_lower = re.compile(rf"(?<!\w)([ivxlcdmı]+)\.(\s*)(?={century})")
+        self._suffix = re.compile(rf"(?<!\w)({roman})['’]?{self._ORDINAL_SUFFIX}(?!\w)")
+
+    @staticmethod
+    def _ordinal(token, limit=3999):
+        number = _roman_to_int(token.upper())  # "ı".upper() is "I", so a Turkish-typed "xıx" reads as XIX
+        if number is None or number > limit:
+            return None
+        return integer_to_ordinal(number)
 
     def apply(self, text):
-        def repl(m):
-            number = _roman_to_int(m.group(1))
-            return integer_to_ordinal(number) if number is not None else m.group(0)
-        return self._century.sub(repl, self._period.sub(repl, text))
+        def plain(m):
+            word = self._ordinal(m.group(1))
+            return word if word is not None else m.group(0)
+
+        def chain(m):
+            word = self._ordinal(m.group(1), limit=99)
+            return word if word is not None else m.group(0)
+
+        def century(m):
+            word = self._ordinal(m.group(1), limit=99)
+            if word is None:
+                return m.group(0)
+            return word + (m.group(2) or m.group(3) or " ")
+
+        def century_lower(m):
+            word = self._ordinal(m.group(1), limit=30)
+            if word is None:
+                return m.group(0)
+            return word + (m.group(2) or " ")
+
+        text = self._chain.sub(chain, text)
+        text = self._century.sub(century, text)
+        text = self._century_lower.sub(century_lower, text)
+        text = self._suffix.sub(plain, text)
+        return self._period.sub(plain, text)
 
 
 @register

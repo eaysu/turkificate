@@ -240,6 +240,48 @@ class TestAdvancedNormalization:
         assert turkificate.normalize("XXI. yüzyıl") == "yirmi birinci yüzyıl"
         assert turkificate.normalize("IV vitamin") == "IV vitamin"
 
+    def test_roman_century_with_suffixes(self):
+        # the century word takes Turkish case endings and plural; the Roman numeral before it must still be read
+        n = turkificate.normalize
+        assert n("XX. yüzyılda yaşadı.") == "yirminci yüzyılda yaşadı."
+        assert n("XX. yüzyılın başlarında") == "yirminci yüzyılın başlarında"
+        assert n("XX. yüzyıla kadar") == "yirminci yüzyıla kadar"
+        assert n("XIX. yüzyıllarda") == "on dokuzuncu yüzyıllarda"
+        assert n("XXI. yüzyıldır") == "yirmi birinci yüzyıldır"
+        assert n("XX. YÜZYIL") == "yirminci YÜZYIL"
+        assert n("XX. Yüzyılda") == "yirminci Yüzyılda"
+
+    def test_roman_century_spacing_variants(self):
+        n = turkificate.normalize
+        assert n("XX.yüzyıl") == "yirminci yüzyıl"        # period glued to the word
+        assert n("XX yüzyıl") == "yirminci yüzyıl"        # no period at all
+        assert n("XX yüzyılda") == "yirminci yüzyılda"
+        assert n("xx. yüzyıl") == "yirminci yüzyıl"       # lower case, with the period
+        assert n("xıx. yüzyılda") == "on dokuzuncu yüzyılda"  # typed with a Turkish dotless ı
+        assert n("XX. yy") == "yirminci yy"               # same as "20. yy"
+
+    def test_roman_century_chains(self):
+        n = turkificate.normalize
+        assert n("XIX. ve XX. yüzyıllarda") == "on dokuzuncu ve yirminci yüzyıllarda"
+        assert n("XVIII. veya XIX. yüzyıl") == "on sekizinci veya on dokuzuncu yüzyıl"
+
+    def test_roman_ordinal_suffix(self):
+        n = turkificate.normalize
+        assert n("XX'nci yüzyıl") == "yirminci yüzyıl"
+        assert n("XX'inci yüzyıl") == "yirminci yüzyıl"
+        assert n("IV'üncü Murat") == "dördüncü Murat"
+        assert n("XXI’inci yüzyılda") == "yirmi birinci yüzyılda"
+
+    def test_roman_numerals_that_are_not_ordinals_stay(self):
+        n = turkificate.normalize
+        assert n("IV vitamin") == "IV vitamin"
+        assert n("IIV. yüzyıl") == "IIV. yüzyıl"          # not a canonical Roman numeral
+        assert n("mix yüzyıl") == "mix yüzyıl"            # lower case needs the period and must be a small number
+        assert n("ml. yüzyıl") == "ml. yüzyıl"            # 1050 is not a century
+        assert n("MXX yüzyıl hakkında") == "MXX yüzyıl hakkında"   # 1020: more than a century number
+        assert n("DNA yüzyıl") == "DNA yüzyıl"
+        assert n("20. yüzyıl") == "yirminci yüzyıl"       # digits keep working
+
     def test_valid_turkish_iban(self):
         iban = "TR330006100519786457841326"
         assert turkificate.normalize_ibans(iban) == (

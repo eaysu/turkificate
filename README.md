@@ -100,7 +100,7 @@ List available concepts with `turkificate.available_features()`.
 | `fractions` | fractions | `2/3'ü` → iki bölü üçü |
 | `ranges` | numeric ranges / scores | `10-15` → on tire on beş |
 | `ordinals` | ordinal numbers | `5'inci` → beşinci, `3. kat` → üçüncü kat |
-| `roman_numerals` | contextual Roman ordinals | `IV. Murat` → dördüncü Murat |
+| `roman_numerals` | contextual Roman ordinals | `IV. Murat` → dördüncü Murat; `XX. yüzyılda` → yirminci yüzyılda |
 | `units` | units of measure | `42 km` → kırk iki kilometre, `-3 °C` → eksi üç derece |
 | `abbreviations` | lexical abbreviations | `Dr.` → doktor |
 | `symbols` | single-character symbols | `&` → ve, `×` → çarpı, `÷` → bölü |
@@ -226,7 +226,10 @@ designed to gain further ambiguity checks without changing `normalize()`.
 - The suffix layer handles common case, possessive and derivational endings; it
   is not a full Turkish morphological analyser.
 - Roman numerals are deliberately normalized only in contextual ordinal forms
-  such as `IV. Murat`; bare `IV` remains unchanged.
+  such as `IV. Murat`; bare `IV` remains unchanged. Before the century word the
+  numeral is read with any ending (`XX. yüzyılda`, `XIX. ve XX. yüzyıllarda`,
+  `XX yüzyıl`, `xx. yüzyıl`, `XX'nci yüzyıl`); a century is at most 99, and a
+  lower-case numeral needs the period and must be 30 or less.
 - Dates are validated against the Gregorian calendar; invalid values such as
   `31.04.2026` and `29.02.2025` remain unchanged.
 
