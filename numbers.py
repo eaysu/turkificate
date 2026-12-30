@@ -28,6 +28,13 @@ _TENS = ["", "on", "yirmi", "otuz", "kırk", "elli", "altmış", "yetmiş", "sek
 _SCALES = ["", "bin", "milyon", "milyar", "trilyon", "katrilyon", "kentilyon"]
 
 _VOWELS = "aeıioöuü"
+# 4-way vowel harmony: (full form, reduced form for vowel-ending stems)
+_ORDINAL_TABLE = {
+    "a": ("ıncı", "ncı"), "ı": ("ıncı", "ncı"),
+    "e": ("inci", "nci"), "i": ("inci", "nci"),
+    "o": ("uncu", "ncu"), "u": ("uncu", "ncu"),
+    "ö": ("üncü", "ncü"), "ü": ("üncü", "ncü"),
+}
 
 
 def _three_digits(n):
@@ -96,17 +103,11 @@ def _ordinal_suffix(word: str) -> str:
     """Return the correct ordinal suffix based on the word's last vowel."""
     lv = _last_vowel(word)
     ends_with_vowel = word[-1] in _VOWELS
-    # 4-way vowel harmony: (full form, reduced form for vowel-ending stems)
-    table = {
-        "a": ("ıncı", "ncı"), "ı": ("ıncı", "ncı"),
-        "e": ("inci", "nci"), "i": ("inci", "nci"),
-        "o": ("uncu", "ncu"), "u": ("uncu", "ncu"),
-        "ö": ("üncü", "ncü"), "ü": ("üncü", "ncü"),
-    }
-    full, reduced = table.get(lv, ("ıncı", "ncı"))
+    full, reduced = _ORDINAL_TABLE.get(lv, ("ıncı", "ncı"))
     return reduced if ends_with_vowel else full
 
 
+@lru_cache(maxsize=1024)
 def integer_to_ordinal(n: int) -> str:
     """Convert an integer to its Turkish ordinal form.
 
