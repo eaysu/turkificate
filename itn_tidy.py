@@ -146,6 +146,11 @@ def asr_rules(out, itn):
     # approximate numbers stay words, as TDK writes them ('üç beş kişi', 'iki üç saat', 'beş on dakika', 'bir bir anlattı')
     out = re.sub(r"(?<![\w.,'/-] )(?<![\w.,'/-])(\d{1,2}) (\d{1,2})(?= [a-zçğıöşü])(?! \d)",
                  lambda m: f"{_WORDS[int(m[1])]} {_WORDS[int(m[2])]}" if (int(m[1]), int(m[2])) in _APPROX else m[0], out)
+    # decades before 'yıl': 'altmışlı yıllar' -> "60'lı yıllar", 'doksanlarda' stays (a lone suffixed word)
+    out = re.sub(rf"(?<![\w.,'])((?:(?:{'|'.join(_NUM_STEMS)}) )*)(on|yirmi|otuz|kırk|elli|altmış|yetmiş|seksen|doksan|yüz|bin)(lı|li|lu|lü)(?= yıl)",
+                 lambda m: (lambda n: f"{n}'{m[3]}" if n.isdigit() else m[0])(itn((m[1] + m[2]).strip()) if m[1] else str(
+                     {"on": 10, "yirmi": 20, "otuz": 30, "kırk": 40, "elli": 50, "altmış": 60, "yetmiş": 70, "seksen": 80, "doksan": 90,
+                      "yüz": 100, "bin": 1000}[m[2]])), out)
     # IBAN: TR and 24 digits in any grouping
     out = re.sub(r"\bTR((?:\s*\d)+)", _iban, out)
     return out

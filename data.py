@@ -355,6 +355,7 @@ UNITS = {
     "m³": "metre küp",
     "km/h": "kilometre bölü saat",
     "km/sa": "kilometre bölü saat",
+    "km/s": "kilometre bölü saniye",     # SI: s is the second; km/sa and km/h are per hour
     "m/s": "metre bölü saniye",
     "kWh": "kilowatt saat",
     "GHz": "gigahertz",

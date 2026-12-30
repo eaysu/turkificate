@@ -413,3 +413,45 @@ class TestASRModeRules:
     ])
     def test_everyday_words_stay(self, text):
         assert turkificate.asr(text, case=False) == text
+
+
+class TestSpokenSuffixes:
+    """TTS: a suffix after a number is read with the number, never with its apostrophe (0.3.1)."""
+
+    @pytest.mark.parametrize("written,spoken", [
+        ("ayın 10'unda", "ayın onunda"),
+        ("1990'larda", "bin dokuz yüz doksanlarda"),
+        ("1800'lerde", "bin sekiz yüzlerde"),
+        ("2000'li yıllar", "iki binli yıllar"),
+        ("60'lı yıllar", "altmışlı yıllar"),
+        ("10-15'inde", "on tire on beşinde"),
+        ("4'ünde", "dördünde"),
+        ("3'ünde", "üçünde"),
+        ("40'ında", "kırkında"),
+        ("40'a", "kırka"),            # a numeral k does not soften (was 'kırğa')
+        ("40'ı", "kırkı"),
+        ("100'lerce", "yüzlerce"),
+        ("5 TL'yle", "beş lirayla"),  # re-harmonised to the word that is read
+    ])
+    def test_suffix(self, written, spoken):
+        assert turkificate.turkificate(written) == spoken
+
+    def test_percent_range(self):
+        assert turkificate.turkificate("%10-20 arası") == "yüzde on tire yirmi arası"
+        assert turkificate.turkificate("%10-%20'lik") == "yüzde on tire yirmilik"
+
+    def test_www_is_read(self):
+        assert turkificate.turkificate("www.google.com") == "dabıl yu dabıl yu dabıl yu nokta gugıl nokta com"
+        assert turkificate.turkificate("https://www.example.com.tr/abc") == (
+            "dabıl yu dabıl yu dabıl yu nokta example nokta com nokta tr bölü abc")
+        assert turkificate.turkificate("https://example.com") == "example nokta com"
+
+    def test_speed_units(self):
+        assert turkificate.turkificate("60 km/s") == "altmış kilometre bölü saniye"
+        assert turkificate.turkificate("100 km/sa") == "yüz kilometre bölü saat"
+
+    @pytest.mark.parametrize("written", [
+        "%10-20 arası", "www.google.com", "1990'larda", "1800'lerde", "2000'li yıllar", "60'lı yıllar", "10-15'inde",
+    ])
+    def test_round_trip(self, written):
+        assert turkificate.asr(turkificate.turkificate(written), case=False) == written

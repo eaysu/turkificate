@@ -74,16 +74,20 @@ class UrlNormalizer(Normalizer):
             trail = trail_m.group(0) if trail_m else ''
             if trail:
                 url = url[:-len(trail)]
-            for prefix in ('https://', 'http://', 'www.'):
+            for prefix in ('https://', 'http://'):
                 if url.startswith(prefix):
                     url = url[len(prefix):]
                     break
+            www = url.lower().startswith('www.')                       # read, not dropped (was dropped, or read as 'www')
+            if www:
+                url = url[4:]
             url = (url
                    .replace('.', ' nokta ')
                    .replace('/', ' bölü ')
                    .replace('-', ' tire ')
                    .replace('_', ' alt çizgi '))
-            return re.sub(r' +', ' ', url).strip() + trail
+            spoken = re.sub(r' +', ' ', url).strip()
+            return ('dabıl yu dabıl yu dabıl yu nokta ' if www else '') + spoken + trail
         return self._re.sub(repl, text)
 
 
@@ -526,8 +530,15 @@ class PercentNormalizer(Normalizer):
         # %50, % 50 and 50% forms.
         self._pre = re.compile(rf"%\s*({_NUM})(?:['’]([a-zA-ZçğıöşüÇĞİÖŞÜ]+))?")
         self._post = re.compile(rf"({_NUM})\s*%(?:['’]([a-zA-ZçğıöşüÇĞİÖŞÜ]+))?")
+        self._range = re.compile(
+            rf"%\s*({_NUM})\s*[-–]\s*%?\s*({_NUM})(?:['’]([a-zA-ZçğıöşüÇĞİÖŞÜ]+))?(?![\w])"
+        )
 
     def apply(self, text):
+        # a range first: '%10-20' -> 'yüzde on tire yirmi' (was 'yüzde on-yirmi')
+        text = self._range.sub(
+            lambda m: inflect_tail(f"yüzde {read_number(m.group(1))} tire {read_number(m.group(2))}", m.group(3)), text
+        )
         text = self._pre.sub(
             lambda m: inflect_tail(f"yüzde {read_number(m.group(1))}", m.group(2)), text
         )
