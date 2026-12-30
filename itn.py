@@ -122,9 +122,14 @@ def parse(words, after=''):
     close(); return out
 
 
+_DIGIT_BOUNDARY = re.compile(r'(?<=\d)(?=\D)|(?<=\D)(?=\d)')
+_HAS_DIGIT = re.compile(r'\d')
+_SPLIT_RE = re.compile(r'^(\W*)(.*?)(\W*)$', re.S)
+
+
 def itn_digits(text):
     """Normalized text -> number runs spelled digit by digit (for WER on numbers)."""
-    toks = re.sub(r'(?<=\d)(?=\D)|(?<=\D)(?=\d)', ' ', text).split()
+    toks = (_DIGIT_BOUNDARY.sub(' ', text) if _HAS_DIGIT.search(text) is not None else text).split()
     res, i = [], 0
     while i < len(toks):
         if toks[i] in NUM or toks[i].isdigit():
@@ -143,11 +148,18 @@ def itn_digits(text):
     return ' '.join(res)
 
 
-low = lambda w: w.replace('İ', 'i').replace('I', 'ı').lower()
+def low(w):
+    if not w or w.islower():
+        return w
+    if 'İ' in w or 'I' in w:
+        w = w.replace('İ', 'i').replace('I', 'ı')
+    return w.lower()
 
 
 def _split(tok):
-    m = re.match(r'^(\W*)(.*?)(\W*)$', tok, re.S); return m.group(1), m.group(2), m.group(3)
+    if tok and tok[0].isalnum() and tok[-1].isalnum():
+        return '', tok, ''
+    m = _SPLIT_RE.match(tok); return m.group(1), m.group(2), m.group(3)
 
 
 def itn_text(text):
@@ -169,12 +181,16 @@ def itn_words(words):
 def _itn_runs(toks):
     """Tokens -> [(output token, first input index, end input index)]: spoken e-mail addresses (email_spans, 0.6.7) first, then on the text
     between them number runs, the writing conventions (_conventions) and letter runs (_letters)."""
-    out, a = [], 0
-    for s, e, tok in email_spans(toks) + [(len(toks), len(toks), None)]:
-        out += [(t, i + a, j + a) for t, i, j in _letters(_conventions(_number_runs(toks[a:s])))]
-        if tok is not None: out.append((tok, s, e))
-        a = e
-    cased = any(c.isupper() for t in toks for c in t)
+    emails = email_spans(toks)
+    if not emails:
+        out = _letters(_conventions(_number_runs(toks)))
+    else:
+        out, a = [], 0
+        for s, e, tok in emails + [(len(toks), len(toks), None)]:
+            out += [(t, i + a, j + a) for t, i, j in _letters(_conventions(_number_runs(toks[a:s])))]
+            if tok is not None: out.append((tok, s, e))
+            a = e
+    cased = any(not t.islower() and any(c.isupper() for c in t) for t in toks)
     out = [(_proper(t, cased) if j - i == 1 and t == toks[i] else t, i, j) for t, i, j in out]   # 0.6.8: untouched tokens only
     return _car_models(out)                                                                         # 0.6.9
 
@@ -195,43 +211,86 @@ LONE = {'on': 10, 'yüz': 100, 'bin': 1000}
 BUCUK = {'buçuk': '', 'buçukta': "'da", 'buçuğa': "'a", 'buçuktan': "'dan"}
 
 
+_SUFFIXED_MAP = {}
+for _st, _w in STEMS:
+    _val, _slen = VAL[_w], len(_st)
+    for _suf in CASE:
+        _SUFFIXED_MAP.setdefault(_st + _suf, (_val, _slen, 'case', _w))
+    for _suf in POSS:
+        _SUFFIXED_MAP.setdefault(_st + _suf, (_val, _slen, 'poss', _w))
+
+
 def _suffixed(core):
     """'dördüne' -> (4, 'üne', 'poss', 'dört'); None unless a number stem plus a case / possessive suffix."""
-    lc = low(core)
-    for st, w in STEMS:
-        if lc.startswith(st) and len(lc) > len(st):
-            suf = lc[len(st):]
-            if suf in CASE or suf in POSS: return VAL[w], core[len(st):], ('case' if suf in CASE else 'poss'), w
-    return None
+    hit = _SUFFIXED_MAP.get(low(core))
+    if hit is None:
+        return None
+    val, slen, kind, w = hit
+    return val, core[slen:], kind, w
 
 
 def _conventions(runs):
     """Number-writing conventions over the (token, i, j) runs; merged entries span both inputs (itn_words keeps the timing)."""
+    n = len(runs)
+    if not n:
+        return []
+    parsed = []
+    append_p = parsed.append
+    for tok, _, _ in runs:
+        if tok and tok[0].isalnum() and tok[-1].isalnum():
+            append_p(('', tok, '', tok if tok.islower() else low(tok)))
+        else:
+            pre, core, post = _split(tok)
+            append_p((pre, core, post, core if (core and core.islower()) else low(core)))
     out = []
-    for k, (tok, i, j) in enumerate(runs):
-        pre, core, post = _split(tok); lc = low(core)
-        pp, pc, ppost = _split(out[-1][0]) if out else ('', '', '')
-        prev = low(pc); attached = bool(out) and not ppost and not pre   # previous token ends without punctuation
-        nxt = low(_split(runs[k + 1][0])[1]) if k + 1 < len(runs) else ''
-        if core.isdigit() and prev == 'yüzde' and attached:                                       # yüzde 20 -> %20
-            out[-1] = (f'{pp}%{core}{post}', out[-1][1], j); continue
+    append_o = out.append
+    suffixed_get = _SUFFIXED_MAP.get
+    pp = pc = ppost = prev = ''
+    has_out = False
+    for k in range(n):
+        tok, i, j = runs[k]
+        pre, core, post, lc = parsed[k]
+        attached = has_out and not ppost and not pre   # previous token ends without punctuation
+        nxt = parsed[k + 1][3] if k + 1 < n else ''
+        if core and core[0].isdigit() and core.isdigit() and prev == 'yüzde' and attached:       # yüzde 20 -> %20
+            new_tok = f'{pp}%{core}{post}'
+            out[-1] = (new_tok, out[-1][1], j)
+            pp, pc, ppost = _split(new_tok); prev = low(pc)
+            continue
         if lc in BUCUK and prev.isdigit() and attached and int(prev) <= 24 and len(out) >= 2 and low(_split(out[-2][0])[1]) in TIME:
-            out[-1] = (f'{pp}{prev}.30{BUCUK[lc]}{post}', out[-1][1], j); continue                # saat 8 buçukta -> saat 8.30'da
-        if lc in ('milyon', 'milyar') and prev == 'buçuk' and attached and not pre and len(out) >= 2:   # 0.6.12: bir buçuk milyon -> 1,5 milyon
+            new_tok = f'{pp}{prev}.30{BUCUK[lc]}{post}'
+            out[-1] = (new_tok, out[-1][1], j)
+            pp, pc, ppost = _split(new_tok); prev = low(pc)
+            continue                # saat 8 buçukta -> saat 8.30'da
+        if (lc == 'milyon' or lc == 'milyar') and prev == 'buçuk' and attached and not pre and len(out) >= 2:   # 0.6.12: bir buçuk milyon -> 1,5 milyon
             p2, c2, q2 = _split(out[-2][0]); l2 = low(c2)
             if not q2 and (l2 in UNIT or (l2.isdigit() and l2 != '0')):
-                out[-2:] = [(f'{p2}{UNIT.get(l2) or int(l2)},5 {core}{post}', out[-2][1], j)]; continue
-        s = None if (pre or j - i > 1 or (lc == 'ikide' and nxt == 'bir')) else _suffixed(core)
-        if s:
-            v, suf, kind, w = s
+                new_tok = f'{p2}{UNIT.get(l2) or int(l2)},5 {core}{post}'
+                out[-2:] = [(new_tok, out[-2][1], j)]
+                pp, pc, ppost = _split(new_tok); prev = low(pc)
+                continue
+        hit = None if (pre or j - i > 1 or (lc == 'ikide' and nxt == 'bir')) else suffixed_get(lc)
+        if hit is not None:
+            v, slen, kind, w = hit
+            suf = core[slen:]
             if prev.isdigit() and attached and int(prev) >= 10 and int(prev) % 10 == 0 and v < 10:   # '20 dördüne' -> 24'üne
-                out[-1] = (f"{pp}{int(prev) + v}'{suf}{post}", out[-1][1], j); continue
+                new_tok = f"{pp}{int(prev) + v}'{suf}{post}"
+                out[-1] = (new_tok, out[-1][1], j)
+                pp, pc, ppost = _split(new_tok); prev = low(pc)
+                continue
             ctx = prev in (CTX_STRONG if w in STEM_AMBIG else CTX) or (prev.isdigit() and attached)
             if (kind == 'case' and w not in STEM_AMBIG) or ctx:
-                out.append((f"{v}'{suf}{post}", i, j)); continue
+                new_tok = f"{v}'{suf}{post}"
+                append_o((new_tok, i, j))
+                pp, pc, ppost = _split(new_tok); prev = low(pc); has_out = True
+                continue
         if lc in LONE and not pre and not prev.isdigit() and not (len(prev) == 1 and prev.isalpha()) and nxt in UNITW:   # on gün -> 10 gün; 'x bin lira' stays; 0.6.10: a lone 'On.' stays a word
-            out.append((f'{LONE[lc]}{post}', i, j)); continue
-        out.append((tok, i, j))
+            val_str = str(LONE[lc])
+            append_o((f'{val_str}{post}', i, j))
+            pp, pc, ppost, prev = '', val_str, post, val_str; has_out = True
+            continue
+        append_o((tok, i, j))
+        pp, pc, ppost, prev = pre, core, post, lc; has_out = True
     return out
 
 
@@ -244,59 +303,82 @@ NAME = {**TR, **EN}
 STRONG = {'be', 'ce', 'çe', 'ge', 'je', 'ka', 'ke', 'le', 'me', 'pe', 're', 'se', 'şe', 'te', 'fe', 'ze', 'es', 'em', 'ef', 'pi', 'ti', 'di', 'ey', 'kyu'}
 EDGE = {'ve', 'ki', 'o', 'a', 'e', 'en', 'el', 'ay', 'bi', 'he', 'ye', 'ı', 'i', 'u', 'ü', 'ö'}
 CAP = re.compile(r'^[A-ZÇĞİÖŞÜ]$')
+_CAP_CHARS = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZÇĞİÖŞÜ')
 _isnum = lambda c: bool(c) and c.replace(' ', '').isdigit()   # a number run token can hold spaces ('0 532')
 
 
-def _spelling(runs):
-    """True when the text spells something letter by letter: a spaced-capital run of >= 4, or a single capital next to a digit token."""
-    cores = [_split(t)[1] for t, _, _ in runs]; run = 0
+def _spelling_cores(cores):
+    run = 0
+    n = len(cores)
     for x, c in enumerate(cores):
-        if CAP.match(c):
+        if c in _CAP_CHARS:
             run += 1
             if run >= 4: return True
-            if x + 1 < len(cores) and _isnum(cores[x + 1]): return True
+            if x + 1 < n and _isnum(cores[x + 1]): return True
         else: run = 0
     return False
 
 
+def _spelling(runs):
+    """True when the text spells something letter by letter: a spaced-capital run of >= 4, or a single capital next to a digit token."""
+    return _spelling_cores([_split(t)[1] for t, _, _ in runs])
+
+
 def _letters(runs):
     """[(token, i, j)] -> same with letter runs joined (spans merged)."""
-    out, k, n = [], 0, len(runs); spell = _spelling(runs)
+    n = len(runs)
+    if not n:
+        return []
+    splits = [
+        ('', t, '') if (t and t[0].isalnum() and t[-1].isalnum()) else _split(t)
+        for t, _, _ in runs
+    ]
+    spell = None
+    out, k = [], 0
+    append_o = out.append
     while k < n:
-        pre, core, post = _split(runs[k][0])
+        pre, core, post = splits[k]
         # L1 spaced capitals
-        if CAP.match(core) and not post and k + 1 < n:
+        if len(core) == 1 and core in _CAP_CHARS and not post and k + 1 < n:
+            if spell is None:
+                spell = _spelling_cores([c for _, c, _ in splits])
             m = k
             while m + 1 < n:
-                p0, c1, p1 = _split(runs[m + 1][0])
-                if p0 or not CAP.match(c1): break
+                p0, c1, p1 = splits[m + 1]
+                if p0 or c1 not in _CAP_CHARS: break
                 m += 1
                 if p1: break
-            joined = ''.join(_split(runs[x][0])[1] for x in range(k, m + 1))
-            if 1 <= m - k <= 2 and not spell and joined != 'AŞ' and not (m + 1 < n and _isnum(_split(runs[m + 1][0])[1])):
-                cs = [_split(runs[x][0]) for x in range(k, m + 1)]
-                out.append((pre + ''.join(c for _, c, _ in cs) + cs[-1][2], runs[k][1], runs[m][2])); k = m + 1; continue
-        # L2 letter names
-        if low(core) in NAME and not pre:
+            if 1 <= m - k <= 2 and not spell:
+                joined = ''.join(splits[x][1] for x in range(k, m + 1))
+                if joined != 'AŞ' and not (m + 1 < n and _isnum(splits[m + 1][1])):
+                    append_o((pre + joined + splits[m][2], runs[k][1], runs[m][2])); k = m + 1; continue
+        # L2 letter names (all keys in NAME have length <= 3)
+        if not pre and len(core) <= 3 and (core if core.islower() else low(core)) in NAME:
             m = k
-            while m + 1 < n and not _split(runs[m][0])[2]:
-                p0, c1, p1 = _split(runs[m + 1][0])
-                if p0 or low(c1) not in NAME: break
+            while m + 1 < n and not splits[m][2]:
+                p0, c1, _ = splits[m + 1]
+                if p0 or len(c1) > 3 or (c1 if c1.islower() else low(c1)) not in NAME: break
                 m += 1
-            a, b = k, m
-            while a < b and low(_split(runs[a][0])[1]) in EDGE: a += 1
-            while b > a and low(_split(runs[b][0])[1]) in EDGE: b -= 1
-            ok = lambda a, b: (lambda nm: len(nm) >= 2 and (sum(x in STRONG for x in nm) >= 2 or (len(nm) >= 3 and any(x in STRONG for x in nm))))(
-                [low(_split(runs[x][0])[1]) for x in range(a, b + 1)])
-            if ok(a, b):   # v2: a de / ne at either edge is dropped when the rest still qualifies ('ne es em es' -> ne SMS; 'de ne es' -> DNS)
-                while low(_split(runs[a][0])[1]) in ('de', 'ne') and ok(a + 1, b): a += 1
-                while low(_split(runs[b][0])[1]) in ('de', 'ne') and ok(a, b - 1): b -= 1
-            names = [low(_split(runs[x][0])[1]) for x in range(a, b + 1)]
-            if ok(a, b):
-                out.extend(runs[k:a])
-                out.append((''.join(NAME[x] for x in names) + _split(runs[b][0])[2], runs[a][1], runs[b][2]))
-                out.extend(runs[b + 1:m + 1]); k = m + 1; continue
-        out.append(runs[k]); k += 1
+            lws = [low(splits[x][1]) for x in range(k, m + 1)]
+            a, b = 0, m - k
+            while a < b and lws[a] in EDGE: a += 1
+            while b > a and lws[b] in EDGE: b -= 1
+
+            def _ok(lo, hi):
+                length = hi - lo + 1
+                if length < 2:
+                    return False
+                strong = sum(lws[x] in STRONG for x in range(lo, hi + 1))
+                return strong >= 2 or (length >= 3 and strong >= 1)
+
+            if _ok(a, b):   # v2: a de / ne at either edge is dropped when the rest still qualifies ('ne es em es' -> ne SMS; 'de ne es' -> DNS)
+                while lws[a] in ('de', 'ne') and _ok(a + 1, b): a += 1
+                while lws[b] in ('de', 'ne') and _ok(a, b - 1): b -= 1
+                ra, rb = k + a, k + b
+                out.extend(runs[k:ra])
+                append_o((''.join(NAME[lws[x]] for x in range(a, b + 1)) + splits[rb][2], runs[ra][1], runs[rb][2]))
+                out.extend(runs[rb + 1:m + 1]); k = m + 1; continue
+        append_o(runs[k]); k += 1
     return out
 
 
@@ -306,18 +388,38 @@ SUFFIX = re.compile(r'[a-zçğıöşü]{1,4}|l[ae]r(?!c[ae])[a-zçğıöşü]{0,
 
 
 DIGITW = {'sıfır': '0', **{w: str(v) for w, v in UNIT.items()}}
+_CIFT_WORDS = ('çift', 'cift')
+_NUM_BY_FIRST: dict = {}
+for _nw in sorted(NUM, key=len, reverse=True):
+    _NUM_BY_FIRST.setdefault(_nw[0], []).append(_nw)
+_DIGITW_BY_FIRST: dict = {}
+for _dw in DIGITW:
+    _DIGITW_BY_FIRST.setdefault(_dw[0], []).append(_dw)
+
+
+def _digit_word_low(lc):
+    if lc in DIGITW:
+        return lc
+    if not lc:
+        return None
+    cands = _DIGITW_BY_FIRST.get(lc[0])
+    if not cands:
+        return None
+    for d in cands:
+        if lc.startswith(d) and SUFFIX.fullmatch(lc[len(d):]):
+            return d
+    return None
 
 
 def _digit_word(c):
     """A digit word, bare or with a suffix ('sıfırlı' -> 'sıfır'), else None."""
-    c = low(c)
-    return c if c in DIGITW else next((d for d in DIGITW if c.startswith(d) and SUFFIX.fullmatch(c[len(d):])), None)
+    return _digit_word_low(low(c))
 
 
 def _cift(toks, j):
     """0.6.13: 'çift' at toks[j] directly followed by a digit word (no punctuation between) -> that digit word, else None."""
     p0, c, p1 = _split(toks[j])
-    if low(c) not in ('çift', 'cift') or p1 not in ('', ',') or j + 1 >= len(toks): return None   # 0.6.15: 'çift, sıfır' = 'çift sıfır'
+    if low(c) not in _CIFT_WORDS or p1 not in ('', ',') or j + 1 >= len(toks): return None   # 0.6.15: 'çift, sıfır' = 'çift sıfır'
     q0, d, _ = _split(toks[j + 1])
     return None if q0 else _digit_word(d)
 
@@ -326,39 +428,83 @@ def _number_runs(toks):
     """Tokens -> [(output token, first input index, end input index)] for maximal number-word runs (the 0.6.3 ITN).
     0.6.13: 'çift' + a digit word inside a run is that digit twice ('çift sıfır' -> 00); a run may start with 'çift sıfır', or with 'çift'
     + another digit when a number word follows ('çift beş üç' -> 55 3), but not with 'çift beş' alone."""
+    n_toks = len(toks)
+    if not n_toks:
+        return []
+    pres = [''] * n_toks
+    cores = [''] * n_toks
+    posts = [''] * n_toks
+    lows = [''] * n_toks
+    for idx, t in enumerate(toks):
+        if t and t[0].isalnum() and t[-1].isalnum():
+            cores[idx] = t
+            lows[idx] = t if t.islower() else low(t)
+        else:
+            p, c, q = _split(t)
+            pres[idx], cores[idx], posts[idx] = p, c, q
+            lows[idx] = c if (c and c.islower()) else low(c)
+
+    def _cift_at(j):
+        if lows[j] not in _CIFT_WORDS or posts[j] not in ('', ',') or j + 1 >= n_toks:
+            return None
+        if pres[j + 1]:
+            return None
+        return _digit_word_low(lows[j + 1])
+
     out, i, num, amb = [], 0, set(), set()   # num / amb: indexes in out of number runs / lone ambiguous number words (0.6.15)
-    while i < len(toks):
-        pre, core, post = _split(toks[i])
-        d0 = _cift(toks, i)
-        start = d0 is not None and (d0 == 'sıfır' or (i + 2 < len(toks) and low(_split(toks[i + 2])[1]) in NUM and not _split(toks[i + 1])[2]))
-        if low(core) not in NUM and not start: out.append((toks[i], i, i + 1)); i += 1; continue
+    while i < n_toks:
+        lc = lows[i]
+        if lc not in NUM:
+            if lc not in _CIFT_WORDS:
+                out.append((toks[i], i, i + 1)); i += 1; continue
+            d0 = _cift_at(i)
+            start = d0 is not None and (d0 == 'sıfır' or (i + 2 < n_toks and lows[i + 2] in NUM and not posts[i + 1]))
+            if not start:
+                out.append((toks[i], i, i + 1)); i += 1; continue
+        else:
+            start = False
+        pre = pres[i]
         j, words, last_post = i, [], ''
-        while j < len(toks):
-            p0, c, p1 = _split(toks[j])
-            if _cift(toks, j) is not None and (j > i or start) and not (p0 and j > i):   # 0.6.13
+        while j < n_toks:
+            p0, c, p1, lj = pres[j], cores[j], posts[j], lows[j]
+            if lj in _CIFT_WORDS and _cift_at(j) is not None and (j > i or start) and not (p0 and j > i):   # 0.6.13
                 words.append('çift'); j += 1; continue
-            if low(c) not in NUM and j > i and not p0:   # suffixed last number word continuing a run: 'kırk dokuzdu' -> 49'du
-                w = max((n for n in NUM if low(c).startswith(n) and SUFFIX.fullmatch(low(c)[len(n):])), key=len, default=None)
+            if lj not in NUM and j > i and not p0:   # suffixed last number word continuing a run: 'kırk dokuzdu' -> 49'du
+                w = None
+                if lj:
+                    cands = _NUM_BY_FIRST.get(lj[0])
+                    if cands:
+                        for cand in cands:
+                            if lj.startswith(cand) and SUFFIX.fullmatch(lj[len(cand):]):
+                                w = cand
+                                break
                 if w: words.append(w); j += 1; last_post = "'" + c[len(w):] + p1
                 break
-            if low(c) not in NUM or (p0 and j > i): break
-            words.append(low(c)); j += 1; last_post = p1
+            if lj not in NUM or (p0 and j > i): break
+            words.append(lj); j += 1; last_post = p1
             if p1: break
         if (len(words) == 1 and words[0] in AMBIG) or words[0] == 'milyon':   # 0.6.12: a milyon with no number before it stays a word
             out.append((toks[i], i, i + 1)); i += 1
             if len(words) == 1 and words[0] in AMBIG and j == i: amb.add(len(out) - 1)
             continue
-        after = low(_split(toks[j])[1]) if j < len(toks) else ''
-        plus, cc = _country_code(toks, i)
+        after = lows[j] if j < n_toks else ''
+        if i >= 1:
+            a, a1 = lows[i - 1], posts[i - 1]
+            p_ok = not a1 and not pre
+            before = lows[i - 2] if i >= 2 else ''
+            plus = a == 'artı' and p_ok and not (before in NUM or before.isdigit())
+            cc = plus or (a in ('kodu', 'kodum') and before == 'ülke' and p_ok)
+        else:
+            plus = cc = False
         groups = _groups(words, after, cc)
         tok = pre + ' '.join(groups) + last_post
-        more = len(groups[0]) >= 2 and j < len(toks) and (low(_split(toks[j])[1]) in NUM or _split(toks[j])[1].isdigit())   # 'artı doksan, beş yüz'
-        if plus and (len(groups) >= 2 or more or (i >= 2 and low(_split(toks[i - 2])[1]) in KODU)) and out and out[-1][1] == i - 1:
-            out[-1] = (_split(toks[i - 1])[0] + '+' + tok, i - 1, j)          # 0.6.14: 'artı doksan ...' -> +90 ...
+        more = len(groups[0]) >= 2 and j < n_toks and (lows[j] in NUM or cores[j].isdigit())   # 'artı doksan, beş yüz'
+        if plus and (len(groups) >= 2 or more or (i >= 2 and lows[i - 2] in KODU)) and out and out[-1][1] == i - 1:
+            out[-1] = (pres[i - 1] + '+' + tok, i - 1, j)          # 0.6.14: 'artı doksan ...' -> +90 ...
         else: out.append((tok, i, j))
         num.add(len(out) - 1)
         i = j
-    return _comma_chains(out, num, amb)
+    return _comma_chains(out, num, amb) if num else out
 
 
 AMBVAL = dict(bir='1', on='10', yüz='100', altı='6', bin='1000')
@@ -483,16 +629,21 @@ STOP = {'adresim', 'adres', 'adresi', 'adresimiz', 'mail', 'mailim', 'maili', 'm
 NUMW = {'sıfır', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz', 'on', 'yirmi', 'otuz', 'kırk', 'elli', 'altmış', 'yetmiş',
         'seksen', 'doksan', 'yüz', 'bin'}
 _EP = re.compile(r'^(.*?)([.,!?;:]*)$')
+_DIGITS_SPACES_RE = re.compile(r'[\d ]+')
+_FILLER_EMAIL_RE = re.compile(r'[eaıi]*[eaı]{2,}')
+_TRAILING_PUNCT = frozenset('.,!?;:')
 
 
 def _bare(tok):
+    if not tok or tok[-1] not in _TRAILING_PUNCT:
+        return tok
     return _EP.match(tok).group(1)
 
 
 def _num(words):
     if len(words) == 1 and low(words[0]) in LONE: return str(LONE[low(words[0])])   # 0.6.10: a lone on / yüz / bin is a number inside an address
     out = itn_text(' '.join(words))
-    return out.replace(' ', '') if re.fullmatch(r'[\d ]+', out) else None
+    return out.replace(' ', '') if _DIGITS_SPACES_RE.fullmatch(out) else None
 
 
 def _piece(words):
@@ -563,7 +714,7 @@ def _local(toks, a):
             pieces.append(('sep', sep)); i -= 1; continue
         if b == 've' and i >= 2 and low(toks[i - 2]) in ('çift', 'cift'):          # 'çift ve' = w
             pieces.append(('w', t)); pieces.append(('w', toks[i - 2])); i -= 2; continue
-        if (b in STOP and not (b in NUMW or len(b) == 1)) or re.fullmatch(r'[eaıi]*[eaı]{2,}', b): break    # stop words, fillers (eee, ııı)
+        if (b in STOP and not (b in NUMW or len(b) == 1)) or _FILLER_EMAIL_RE.fullmatch(b): break    # stop words, fillers (eee, ııı)
         is_plain = not (b in NUMW or b in CITY or len(b) == 1 or b.isdigit() or b in LETTER)
         if is_plain:
             # with a connector in the address, a plain word must sit right before one ('Belli kamile nokta akkuş' -> kamile.akkus);
@@ -588,19 +739,22 @@ def _local(toks, a):
 
 def email_spans(toks):
     """Tokens -> [(start, end, written address)] for spoken e-mail addresses, left to right, non-overlapping."""
-    out, k, floor = [], 0, 0
-    while k < len(toks):
-        b = low(_bare(toks[k]))
-        kuyruk = b == 'kuyruklu' and low(_bare(toks[k + 1])) == 'a' if k + 1 < len(toks) else False   # 'kuyruklu a' = @
-        if (b in AT or kuyruk) and k > floor and _bare(toks[k]) == toks[k]:
-            a = k + 2 if kuyruk or (k + 1 < len(toks) and low(_bare(toks[k + 1])) in ('işareti', 'isareti')) else k + 1   # 'et işareti'
-            d = _domain(toks, a)
-            l = _local(toks[floor:], k - floor) if d else None
-            if d and l:
-                (dom, end, punct), (loc, start) = d, l
-                out.append((start + floor, end, f'{loc}@{dom}{punct}'))
-                k = floor = end
-                continue
+    out, k, floor, n = [], 0, 0, len(toks)
+    while k < n:
+        t = toks[k]
+        # Only tokens with no trailing punctuation equal to 'at', 'et', '@', or 'kuyruklu' (case-insensitive) can trigger.
+        if k > floor and len(t) in (1, 2, 8) and t[0] in 'aAeE@kK':
+            b = low(t)
+            kuyruk = b == 'kuyruklu' and k + 1 < n and low(_bare(toks[k + 1])) == 'a'   # 'kuyruklu a' = @
+            if b in AT or kuyruk:
+                a = k + 2 if kuyruk or (k + 1 < n and low(_bare(toks[k + 1])) in ('işareti', 'isareti')) else k + 1   # 'et işareti'
+                d = _domain(toks, a)
+                l = _local(toks[floor:], k - floor) if d else None
+                if d and l:
+                    (dom, end, punct), (loc, start) = d, l
+                    out.append((start + floor, end, f'{loc}@{dom}{punct}'))
+                    k = floor = end
+                    continue
         k += 1
     return out
 
@@ -616,27 +770,45 @@ def email_itn(text):
 _ENGINE = re.compile(r"^(e?TS|GT|TD|eTD)[İI]((?:['’][a-zçğıöşü]+)?[.,!?;:]*)$")
 _ID_NUM = re.compile(r"^(\d)((?:['’][a-zçğıöşü]+)?[.,!?;:]*)$")
 _ENGINE_W = re.compile(r"^(e?TS|GT|e?TD)I(['’]|[.,!?;:]|$)")
+_ETSI_LAST = re.compile(r"^[İI][.,!?;:]*$")
 _HALF = {'bir': '1.5', 'iki': '2.5', 'Bir': '1.5', 'İki': '2.5', '1': '1.5', '2': '2.5'}
 
 
 def _car_models(out):
     """Volkswagen model and engine names as the maker writes them: 'ay di 4' -> 'ID.4' (and "ay di üçe" -> "ID.3'e"), 'TSİ' / 'GTİ' / 'TDİ'
     -> 'TSI' / 'GTI' / 'TDI', spelled 'E T S İ' -> 'eTSI', 'bir buçuk' / 'iki buçuk' before an engine name -> '1.5' / '2.5'."""
+    n = len(out)
     res, k = [], 0
-    while k < len(out):
-        t, i, j = out[k]; nxt = [x[0] for x in out[k + 1:k + 4]]
-        if t.lower() == 'ay' and len(nxt) >= 2 and nxt[0].lower() == 'di' and _ID_NUM.match(nxt[1]):
-            res.append(('ID.' + nxt[1], i, out[k + 2][2])); k += 3; continue
-        if t == 'E' and len(nxt) == 3 and nxt[:2] == ['T', 'S'] and re.match(r"^[İI][.,!?;:]*$", nxt[2]):
-            res.append(('eTSI' + nxt[2][1:], i, out[k + 3][2])); k += 4; continue
-        m = _ENGINE.match(t)
-        if m: t = m.group(1).replace('ETD', 'eTD') + 'I' + m.group(2)
+    has_bucuk = False
+    has_empty = False
+    while k < n:
+        t, i, j = out[k]
+        if len(t) == 2 and t[0] in 'aA' and t[1] in 'yY' and k + 2 < n:
+            t1 = out[k + 1][0]
+            if len(t1) == 2 and t1.lower() == 'di':
+                t2 = out[k + 2][0]
+                if t2 and t2[0].isdigit() and _ID_NUM.match(t2):
+                    res.append(('ID.' + t2, i, out[k + 2][2])); k += 3; continue
+        elif t == 'E' and k + 3 < n and out[k + 1][0] == 'T' and out[k + 2][0] == 'S' and _ETSI_LAST.match(out[k + 3][0]):
+            res.append(('eTSI' + out[k + 3][0][1:], i, out[k + 3][2])); k += 4; continue
+        elif len(t) >= 3 and t[0] in 'eGT':
+            m = _ENGINE.match(t)
+            if m: t = m.group(1).replace('ETD', 'eTD') + 'I' + m.group(2)
+        if t == 'buçuk':
+            has_bucuk = True
+        elif t == '':
+            has_empty = True
         res.append((t, i, j)); k += 1
-    for k in range(len(res) - 2):                                     # 'bir buçuk' + engine -> '1.5'
-        (a, i, _), (b, _, j), (c, _, _) = res[k:k + 3]
-        if a in _HALF and b == 'buçuk' and _ENGINE_W.match(c):
-            res[k:k + 2] = [(_HALF[a], i, j), ('', j, j)]
-    return _engine_sizes(_decimal_points([x for x in res if x[0] != '']))
+    if has_bucuk:
+        for k in range(len(res) - 2):                                     # 'bir buçuk' + engine -> '1.5'
+            a, i, _ = res[k]
+            b, _, j = res[k + 1]
+            if b == 'buçuk' and a in _HALF and _ENGINE_W.match(res[k + 2][0]):
+                res[k:k + 2] = [(_HALF[a], i, j), ('', j, j)]
+                has_empty = True
+    if has_empty:
+        res = [x for x in res if x[0] != '']
+    return _engine_sizes(_decimal_points(res))
 
 
 # ---- decimals (0.6.12) ------------------------------------------------------------------------------------------------------------------------
@@ -655,10 +827,13 @@ def _engine_sizes(res):
     """'Golf 1 5 TSI' -> 'Golf 1.5 TSI': a two-digit run is an engine size when an engine word follows it, a car model or 'model...' comes
     before it (fillers skipped) or a 'model...' word follows it (those two only for a common size: 1.0-1.6, 1.8, 2.0, 2.5, 3.0); once one
     is found, the other runs of a common size in the text follow."""
+    pairs = [
+        k for k, (t, _, _) in enumerate(res)
+        if len(t) >= 3 and '1' <= t[0] <= '3' and t[1] == ' ' and _PAIR.match(t)
+    ]
+    if not pairs: return res
     cores = [low(_split(t)[1]) for t, _, _ in res]
     folded = [c.replace('ı', 'i') for c in cores]                    # 'TSI' lowers to 'tsı'
-    pairs = [k for k, (t, _, _) in enumerate(res) if _PAIR.match(t) and not _split(t)[0]]
-    if not pairs: return res
 
     size = lambda k: (lambda m: m.group(2) in _SIZE[m.group(1)])(_PAIR.match(res[k][0]))
 
@@ -677,14 +852,24 @@ def _engine_sizes(res):
 
 def _decimal_points(res):
     """'bir nokta beş' -> '1.5', 'sıfır virgül beş' -> '0,5' (a single digit, nokta / virgül, a single digit)."""
-    out, k = [], 0
-    while k < len(res):
-        if k + 2 < len(res):
-            (a, i, _), (b, _, _), (c, _, j) = res[k:k + 3]
-            pa, ca, qa = _split(a); pb, cb, qb = _split(b); mc = _DIGIT.match(c)
-            av = '1' if low(ca) == 'bir' else ca if (len(ca) == 1 and ca.isdigit()) else None
-            if av and not qa and not pb and not qb and low(cb) in ('nokta', 'virgül') and mc:
-                out.append((f"{pa}{av}{'.' if low(cb) == 'nokta' else ','}{mc.group(1)}{mc.group(2)}", i, j)); k += 3; continue
+    out, k, n = [], 0, len(res)
+    while k < n:
+        if k + 2 < n:
+            b = res[k + 1][0]
+            if b and b[0] in 'nNvV':
+                lb = low(b)
+                if lb in ('nokta', 'virgül'):
+                    c = res[k + 2][0]
+                    mc = _DIGIT.match(c) if (c and c[0].isdigit()) else None
+                    if mc:
+                        a, i, _ = res[k]
+                        pa, ca, qa = _split(a)
+                        if not qa:
+                            av = '1' if low(ca) == 'bir' else ca if (len(ca) == 1 and ca.isdigit()) else None
+                            if av:
+                                out.append((f"{pa}{av}{'.' if lb == 'nokta' else ','}{mc.group(1)}{mc.group(2)}", i, res[k + 2][2]))
+                                k += 3
+                                continue
         out.append(res[k]); k += 1
     return out
 
@@ -705,21 +890,65 @@ _PV = set('aeıioöuü')
 _PP = re.compile(r"^(.*?)([.,!?;:]*)$")
 
 
+_PROPER_SUF_TABLE = {}
+for _back in (False, True):
+    for _rnd in (False, True):
+        for _voiceless in (False, True):
+            for _endv in (False, True):
+                _A = 'a' if _back else 'e'
+                _I = ('u' if _rnd else 'ı') if _back else ('ü' if _rnd else 'i')
+                _D = 't' if _voiceless else 'd'
+                _y, _n = ('y', 'n') if _endv else ('', '')
+                _PROPER_SUF_TABLE[(_back, _rnd, _voiceless, _endv)] = frozenset(
+                    {_y + _A, _y + _I, _n + _I + 'n', _D + _A, _D + _A + 'n', _D + _A + 'ki', _y + 'l' + _A}
+                )
+_ALL_PROPER_SUFS = frozenset().union(*_PROPER_SUF_TABLE.values())
+_PROPER_SUF_LENS_BY_LAST = {}
+for _s in _ALL_PROPER_SUFS:
+    _PROPER_SUF_LENS_BY_LAST.setdefault(_s[-1], set()).add(len(_s))
+_PROPER_SUF_LENS_BY_LAST = {k: tuple(sorted(v)) for k, v in _PROPER_SUF_LENS_BY_LAST.items()}
+_PERSON_BLOCKED_SUFS = frozenset(('a', 'e', 'ya', 'ye'))
+_BACK_V = frozenset('aıou')
+_RND_V = frozenset('ouöü')
+_VOICELESS_P = frozenset('çfhkpsşt')
+
+
 def _proper_suffixes(stem):
     """Case suffixes a name takes, by vowel harmony and buffer letters: a/e/ya/ye, ı/i/u/ü/yı.., da/ta.., dan/tan.., ın/nın.., -daki, la/yla."""
-    v = next((c for c in reversed(stem) if c in _PV), 'e'); back = v in 'aıou'; rnd = v in 'ouöü'
-    A = 'a' if back else 'e'; I = ('u' if rnd else 'ı') if back else ('ü' if rnd else 'i'); D = 't' if stem[-1] in 'çfhkpsşt' else 'd'
-    y, n = ('y', 'n') if stem[-1] in _PV else ('', '')
-    return {y + A, y + I, n + I + 'n', D + A, D + A + 'n', D + A + 'ki', y + 'l' + A}
+    v = 'e'
+    for c in reversed(stem):
+        if c in _PV:
+            v = c
+            break
+    last = stem[-1]
+    return _PROPER_SUF_TABLE[(v in _BACK_V, v in _RND_V, last in _VOICELESS_P, last in _PV)]
 
 
 def _proper(tok, cased):
     """'nihatla' -> "Nihat'la" (cased text) / "nihat'la" (lowercase text); any other token unchanged."""
-    core, punct = _PP.match(tok).groups(); low = _tr_lower(core)
-    if not core or not core[0].isalpha() or "'" in core or '’' in core or low in _PROPER or low in _NEVER: return tok
-    for k in range(len(low) - 1, 2, -1):
-        stem, suf = low[:k], low[k:]
-        if stem in _PROPER and suf in _proper_suffixes(stem) and not (stem in _PERSON and suf in ('a', 'e', 'ya', 'ye')):
+    if not tok:
+        return tok
+    if tok[-1] in _TRAILING_PUNCT:
+        core, punct = _PP.match(tok).groups()
+    else:
+        core, punct = tok, ''
+    if len(core) <= 3 or not core[0].isalpha() or "'" in core or '’' in core:
+        return tok
+    lc = core if core.islower() else low(core)
+    lens = _PROPER_SUF_LENS_BY_LAST.get(lc[-1])
+    if lens is None or lc in _PROPER or lc in _NEVER:
+        return tok
+    # Check candidate suffix lengths in ascending order (= descending stem length k).
+    n = len(lc)
+    for slen in lens:
+        k = n - slen
+        if k <= 2:
+            break
+        suf = lc[k:]
+        if suf not in _ALL_PROPER_SUFS:
+            continue
+        stem = lc[:k]
+        if stem in _PROPER and suf in _proper_suffixes(stem) and not (stem in _PERSON and suf in _PERSON_BLOCKED_SUFS):
             return (_PROPER[stem] if cased else core[:k]) + "'" + core[k:] + punct
     return tok
 

@@ -15,6 +15,31 @@ __all__ = ["Pipeline", "TurkishNormalizer", "DEFAULT_ORDER", "ALL"]
 #: Sentinel value to select every registered concept.
 ALL = "all"
 
+_HAS_DIGIT = _n._HAS_DIGIT
+_AMBIGUOUS_NUMBER_RE = re.compile(r"(?<![\w.,])\d{1,3}(?:\.\d{3})+(?![\w.,])")
+# Base-4096 encoding using BMP Private Use Area U+E100..U+F0FF (4096 code points).
+# Stays strictly inside BMP PUA (outside \w, \d, \s, and every normalizer grammar)
+# for any number of matches.
+_PUA_START = "\ue000"
+_PUA_END = "\ue001"
+_PUA_PAD = "\ue002"
+_PUA_BASE = 0xE100
+_PUA_RADIX = 4096
+_PUA_SENTINEL_RE = re.compile(r"\ue000[\ue100-\uf0ff]+\ue001")
+
+
+def _encode_sentinel(index: int, prefix: str = "") -> str:
+    if index < _PUA_RADIX:
+        return f"{_PUA_START}{prefix}{chr(_PUA_BASE + index)}{_PUA_END}"
+    chars = []
+    n = index
+    while True:
+        n, rem = divmod(n, _PUA_RADIX)
+        chars.append(chr(_PUA_BASE + rem))
+        if n == 0:
+            break
+    return f"{_PUA_START}{prefix}{''.join(reversed(chars))}{_PUA_END}"
+
 # Default execution order.
 # emails/urls first so raw @ and dots are consumed before the symbol normalizer.
 # Number-bearing concepts run before bare "numbers" to avoid double conversion.
@@ -48,10 +73,28 @@ class Pipeline:
 
     def __init__(self, normalizers: list[Normalizer]):
         self._normalizers = list(normalizers)
+        self._plan = [
+            (
+                normalizer,
+                getattr(normalizer, "_requires_digit", False),
+                getattr(normalizer, "_may_add_digits", True),
+            )
+            for normalizer in self._normalizers
+        ]
 
     def __call__(self, text: str) -> str:
-        for normalizer in self._normalizers:
-            text = normalizer.apply(text)
+        has_digit = None
+        for normalizer, requires_digit, may_add_digits in self._plan:
+            if requires_digit:
+                if has_digit is None:
+                    has_digit = _HAS_DIGIT.search(text) is not None
+                if not has_digit:
+                    continue
+            new_text = normalizer.apply(text)
+            if new_text is not text:
+                text = new_text
+                if may_add_digits or has_digit is True:
+                    has_digit = None
         return text
 
     @property
@@ -143,31 +186,50 @@ class TurkishNormalizer:
         if ambiguity_policy not in {"eager", "preserve", "reject"}:
             raise ValueError("ambiguity_policy must be 'eager', 'preserve', or 'reject'")
 
-        issues = tuple(
-            NormalizationIssue(
-                match.start(), match.end(), "ambiguous_number",
-                "Bare dotted number may be a thousands grouping, version, or identifier.",
+        if "." in text and _HAS_DIGIT.search(text) is not None:
+            issues = tuple(
+                NormalizationIssue(
+                    match.start(), match.end(), "ambiguous_number",
+                    "Bare dotted number may be a thousands grouping, version, or identifier.",
+                )
+                for match in _AMBIGUOUS_NUMBER_RE.finditer(text)
             )
-            for match in re.finditer(r"(?<![\w.,])\d{1,3}(?:\.\d{3})+(?![\w.,])", text)
-        )
+        else:
+            issues = ()
         if issues and ambiguity_policy == "reject":
             raise NormalizationAmbiguityError(issues)
         if not issues or ambiguity_policy == "eager":
             return NormalizationResult(self.normalize(text), not issues, issues)
 
         # Private-use sentinels are outside the library's normalization grammar.
+        # Add a PUA pad prefix if the input itself contains U+E000 so sentinels
+        # cannot collide with pre-existing text.
+        prefix = ""
+        if _PUA_START in text:
+            while f"{_PUA_START}{prefix}" in text:
+                prefix += _PUA_PAD
+
         protected: dict[str, str] = {}
-        guarded = text
-        for index, issue in reversed(list(enumerate(issues))):
-            original = text[issue.start:issue.end]
-            # A private-use code point keeps the marker free of digits, which
-            # must not be consumed by the number normalizer.
-            token = f"\ue000{chr(0xE100 + index)}\ue001"
-            protected[token] = original
-            guarded = guarded[:issue.start] + token + guarded[issue.end:]
+        parts: list[str] = []
+        cursor = 0
+        for index, issue in enumerate(issues):
+            parts.append(text[cursor:issue.start])
+            # Multi-char base-4096 BMP PUA encoding stays free of digits and \w
+            # for an arbitrary number of matches without overflowing U+F8FF.
+            token = _encode_sentinel(index, prefix)
+            protected[token] = text[issue.start:issue.end]
+            parts.append(token)
+            cursor = issue.end
+        parts.append(text[cursor:])
+        guarded = "".join(parts)
+
         normalized = self.normalize(guarded)
-        for token, original in protected.items():
-            normalized = normalized.replace(token, original)
+        sentinel_re = (
+            _PUA_SENTINEL_RE
+            if not prefix
+            else re.compile(rf"{_PUA_START}{re.escape(prefix)}[\ue100-\uf0ff]+{_PUA_END}")
+        )
+        normalized = sentinel_re.sub(lambda m: protected.get(m.group(0), m.group(0)), normalized)
         return NormalizationResult(normalized, False, issues)
 
     def __call__(self, text: str) -> str:

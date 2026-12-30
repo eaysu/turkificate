@@ -16,10 +16,26 @@ _VOICELESS = "fstkçşhp"
 # Numeral tails are the main callers here: ``üçü`` keeps ç, while ``dördü``
 # and ``kitabı`` use the productive t/p/k changes.
 _SOFTEN = {"p": "b", "t": "d", "k": "ğ"}
+_HIGH_HARMONY = {"a": "ı", "ı": "ı", "e": "i", "i": "i", "o": "u", "u": "u", "ö": "ü", "ü": "ü"}
+_SUFFIX_FAMILY = {
+    **dict.fromkeys(("inci", "ıncı", "uncu", "üncü", "nci", "ncı", "ncu", "ncü"), "ordinal"),
+    **dict.fromkeys(("lik", "lık", "luk", "lük"), "derivation"),
+    **dict.fromkeys(("de", "da", "te", "ta"), "locative"),
+    **dict.fromkeys(("den", "dan", "ten", "tan"), "ablative"),
+    **dict.fromkeys(("e", "a", "ye", "ya"), "dative"),
+    **dict.fromkeys(("i", "ı", "u", "ü", "yi", "yı", "yu", "yü"), "accusative"),
+    **dict.fromkeys(("in", "ın", "un", "ün", "nin", "nın", "nun", "nün"), "genitive"),
+}
+_TAIL_RE = re.compile(r"(\S+)$")
+_TR_LETTERS_RE = re.compile(r"[a-zçğıöşüA-ZÇĞİÖŞÜ]+")
 
 
 def _lower(text: str) -> str:
-    return text.replace("I", "ı").replace("İ", "i").lower()
+    if text.islower():
+        return text
+    if "I" in text or "İ" in text:
+        text = text.replace("I", "ı").replace("İ", "i")
+    return text.lower()
 
 
 def _last_vowel(word: str) -> str:
@@ -34,14 +50,7 @@ def _low_vowel(word: str) -> str:
 
 
 def _high_vowel(word: str) -> str:
-    vowel = _last_vowel(word)
-    if vowel in "aı":
-        return "ı"
-    if vowel in "ei":
-        return "i"
-    if vowel in "ou":
-        return "u"
-    return "ü"
+    return _HIGH_HARMONY[_last_vowel(word)]
 
 
 def _ends_vowel(word: str) -> bool:
@@ -52,28 +61,15 @@ def _softened(word: str) -> str:
     """Soften a final consonant before a vowel where the common rule applies."""
     if _lower(word) == "kırk":                                       # a numeral: kırkı, kırka (only dört softens: dördü)
         return word
-    if word and _lower(word[-1]) in _SOFTEN:
-        return word[:-1] + _SOFTEN[_lower(word[-1])]
+    if word:
+        last = _lower(word[-1])
+        if last in _SOFTEN:
+            return word[:-1] + _SOFTEN[last]
     return word
 
 
 def _family(suffix: str) -> str | None:
-    suffix = _lower(suffix)
-    if suffix in {"inci", "ıncı", "uncu", "üncü", "nci", "ncı", "ncu", "ncü"}:
-        return "ordinal"
-    if suffix in {"lik", "lık", "luk", "lük"}:
-        return "derivation"
-    if suffix in {"de", "da", "te", "ta"}:
-        return "locative"
-    if suffix in {"den", "dan", "ten", "tan"}:
-        return "ablative"
-    if suffix in {"e", "a", "ye", "ya"}:
-        return "dative"
-    if suffix in {"i", "ı", "u", "ü", "yi", "yı", "yu", "yü"}:
-        return "accusative"
-    if suffix in {"in", "ın", "un", "ün", "nin", "nın", "nun", "nün"}:
-        return "genitive"
-    return None
+    return _SUFFIX_FAMILY.get(_lower(suffix))
 
 
 def _attach(phrase: str, suffix: str) -> str:
@@ -81,22 +77,24 @@ def _attach(phrase: str, suffix: str) -> str:
     ("10'unda" -> 'onunda', "1990'larda" -> 'doksanlarda', "2000'li" -> 'binli', "4'ünde" -> 'dördünde').
     A number's suffix is written for how the number is read, so this mostly just drops the apostrophe;
     re-harmonising also covers a suffix written for an abbreviation ("TL'yle" -> 'lirayla')."""
-    match = re.search(r"(\S+)$", phrase)
-    if match is None or not re.fullmatch(r"[a-zçğıöşüA-ZÇĞİÖŞÜ]+", suffix):
+    match = _TAIL_RE.search(phrase)
+    if match is None or _TR_LETTERS_RE.fullmatch(suffix) is None:
         return f"{phrase}'{suffix}"
     prefix, tail = phrase[:match.start()], match.group(1)
-    if _lower(suffix[0]) in _VOWELS:
+    low_suffix = _lower(suffix)
+    if low_suffix[0] in _VOWELS:
         tail = _softened(tail)
+    tail_last = _lower(tail[-1])
     out, prev = [], _last_vowel(tail)
-    for i, ch in enumerate(_lower(suffix)):
+    for i, ch in enumerate(low_suffix):
         if ch in "ae":
             ch = "e" if prev in _FRONT else "a"
         elif ch in "ıiuü":
-            ch = {"a": "ı", "ı": "ı", "e": "i", "i": "i", "o": "u", "u": "u", "ö": "ü", "ü": "ü"}[prev]
+            ch = _HIGH_HARMONY[prev]
         elif i == 0 and ch in "dt":
-            ch = "t" if _lower(tail[-1]) in _VOICELESS else "d"
+            ch = "t" if tail_last in _VOICELESS else "d"
         elif i == 0 and ch in "cç":
-            ch = "ç" if _lower(tail[-1]) in _VOICELESS else "c"
+            ch = "ç" if tail_last in _VOICELESS else "c"
         if ch in _VOWELS:
             prev = ch
         out.append(ch)
@@ -114,12 +112,14 @@ def inflect_tail(phrase: str, source_suffix: str | None) -> str:
     if family is None:
         return _attach(phrase, source_suffix)
 
-    match = re.search(r"(\S+)$", phrase)
+    match = _TAIL_RE.search(phrase)
     if match is None:
         return phrase
     prefix, tail = phrase[:match.start()], match.group(1)
     vowel = _ends_vowel(tail)
-    low, high = _low_vowel(tail), _high_vowel(tail)
+    lv = _last_vowel(tail)
+    low = "e" if lv in _FRONT else "a"
+    high = _HIGH_HARMONY[lv]
     stop = "t" if _lower(tail[-1]) in _VOICELESS else "d"
 
     if family == "ordinal":
