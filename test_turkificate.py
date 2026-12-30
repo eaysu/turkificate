@@ -347,3 +347,69 @@ class TestASRMode:
     ])
     def test_round_trip(self, written):
         assert turkificate.asr(turkificate.turkificate(written), case=False) == written
+
+
+class TestASRModeRules:
+    """Every concept turkificate reads aloud, read back; and the everyday words that must stay words."""
+
+    @pytest.mark.parametrize("spoken,written", [
+        # lone bir / on / yüz / bin where the context makes them numbers
+        ("on virgül yetmiş beş", "10,75"),
+        ("on tire on beş kişi", "10-15 kişi"),
+        ("yüzde yüz eminim", "%100 eminim"),
+        ("bir ocak iki bin yirmi beşte", "1 ocak 2025'te"),
+        ("on kilogram", "10 kilogram"),
+        ("on ay", "10 ay"),
+        # ranges, fractions, arithmetic, negatives
+        ("iki bin yirmi tire iki bin yirmi dört arası", "2020-2024 arası"),
+        ("üç bölü dört", "3/4"),
+        ("on dört bölü üç yani bina", "14/3 yani bina"),
+        ("beş artı üç eşittir sekiz", "5 + 3 = 8"),
+        ("beş eksi üç eşittir iki", "5 - 3 = 2"),
+        ("eksi on derece", "-10 derece"),
+        # ordinals: 10 and up as digits, 1-9 stay words
+        ("yirminci yüzyıl", "20. yüzyıl"),
+        ("yirmi birinci yüzyılda", "21. yüzyılda"),
+        ("anayasanın seksen dördüncü maddesi", "anayasanın 84. maddesi"),
+        ("onuncu kattayım", "10. kattayım"),
+        ("birinci sıra", "birinci sıra"),
+        ("ikinci el araba", "ikinci el araba"),
+        # percentages with a suffix
+        ("yüzde üçlük", "%3'lük"),
+        ("yüzde yirmi beşlik indirim", "%25'lik indirim"),
+        ("zulmün yüzde beşi yüzde onu", "zulmün %5'i %10'u"),
+        # big numbers
+        ("iki milyar beş yüz milyon lira", "2,5 milyar lira"),
+        ("on iki milyar üç yüz kırk beş milyon altı yüz yetmiş sekiz bin dokuz yüz bir", "12345678901"),
+        ("iki buçuk milyon", "2,5 milyon"),
+        # IBAN, addresses, brands
+        ("te re otuz üç sıfır sıfır sıfır altı bir sıfır sıfır beş bir dokuz yedi sekiz altı dört beş yedi sekiz dört bir üç iki altı",
+         "TR33 0006 1005 1978 6457 8413 26"),
+        ("dabıl yu dabıl yu dabıl yu nokta gugıl nokta com nokta tr", "www.google.com.tr"),
+        ("burak nokta çelik et ci meyl nokta com", "burak.celik@gmail.com"),
+        ("vatsaptan yaz bana", "WhatsApp'tan yaz bana"),
+        ("türkseli aradım", "Turkcell'i aradım"),
+        ("yu es bi bellek", "USB bellek"),
+        ("beş ge", "5G"),
+    ])
+    def test_reads_back(self, spoken, written):
+        assert turkificate.asr(spoken, case=False) == written
+
+    @pytest.mark.parametrize("text", [
+        "yüz yüze görüştük",               # not '100 100'e'
+        "dünyanın dört bir yanında",
+        "üç beş kişi geldi",              # approximate numbers are written as words
+        "bir iki gün sonra",
+        "beş on dakika",
+        "bir bir anlattı",
+        "yedi düvel",
+        "ben bir virgül koydum",
+        "bir şey söyleyeceğim",
+        "senin benim yahu ben ne",         # 'yahu' is not Yahoo
+        "çanta boş kaldı",                 # 'boş' is not Bosch
+        "eve git",                         # 'git' is not Git
+        "bi ay sonra gel",
+        "yüzüstü bıraktı",
+    ])
+    def test_everyday_words_stay(self, text):
+        assert turkificate.asr(text, case=False) == text

@@ -61,9 +61,32 @@ turkificate.asr_digits("doksan yüz yirmi üç")          # scoring form, digit 
 # "9 0 1 2 3"
 ```
 
-`inverse_normalize()` is an alias of `asr()`. A lone `bir` stays a word ("bir şey"), and
-punctuation is not added. Numbers written by `turkificate()` read back to the same digits:
-`asr(turkificate("1499,50"), case=False) == "1499,50"`.
+What it reads back:
+
+| Spoken | Written |
+|---|---|
+| bin dört yüz doksan dokuz virgül elli · on virgül yetmiş beş | 1499,50 · 10,75 |
+| iki buçuk milyon · iki milyar beş yüz milyon | 2,5 milyon · 2,5 milyar |
+| yüzde yirmi beşlik · yüzde yüz | %25'lik · %100 |
+| on beş tire yirmi kişi · üç bölü dört · beş artı üç eşittir sekiz | 15-20 kişi · 3/4 · 5 + 3 = 8 |
+| eksi on derece | -10 derece |
+| yirmi birinci yüzyıl · anayasanın seksen dördüncü maddesi | 21. yüzyıl · anayasanın 84. maddesi |
+| on beş mart iki bin yirmi dörtte · saat on sekiz onda | 15 Mart 2024'te · saat 18.10'da |
+| sıfır beş yüz otuz iki dört yüz on sekiz kırk beş altmış yedi | 0532 418 45 67 |
+| te re otuz üç sıfır sıfır sıfır altı … | TR33 0006 1005 1978 6457 8413 26 |
+| burak nokta çelik et ci meyl nokta com · dabıl yu dabıl yu dabıl yu nokta gugıl nokta com | burak.celik@gmail.com · www.google.com |
+| vatsaptan · türkseli · yu es bi · beş ge | WhatsApp'tan · Turkcell'i · USB · 5G |
+
+What stays as words, on purpose:
+
+- ordinals 1-9 (`birinci sıra`, `ikinci el`), approximate numbers (`üç beş kişi`, `bir iki gün`) and idioms
+  (`yüz yüze`, `dört bir yanı`, `yedi düvel`), as Turkish spelling rules write them;
+- a lone `bir` / `on` / `yüz` / `bin` without a number context (`bir şey`, `yüzüstü`);
+- brand readings that are everyday words (`boş` is not Bosch, `git` is not Git, `yahu` is not Yahoo);
+- a clock time with no `saat` or `gibi` next to it (`on dört otuz` -> `14 30`): it may be two numbers.
+
+`inverse_normalize()` is an alias of `asr()`. Punctuation is not added. Numbers written by `turkificate()` read
+back to the same digits: `asr(turkificate("1499,50"), case=False) == "1499,50"`.
 
 The inverse normalizer (`itn.py`, `itn_names.py`) comes from the
 [balbal](https://github.com/erayyap/balbal) package, version 0.9.0, under the Apache License 2.0
