@@ -478,3 +478,130 @@ class TestTTSFixes032:
         assert turkificate.turkificate("0,50 $") == "elli sent"
         assert turkificate.turkificate("0 TL") == "sıfır lira"
         assert turkificate.turkificate("1,50 TL") == "bir lira elli kuruş"
+
+
+class TestDetailedLargeAndSentinel:
+    def test_normalize_detailed_preserve_beyond_pua_single_codepoint_limit(self):
+        # Previously chr(0xE100 + index) overflowed BMP PUA after 6,143 matches
+        # and hit fullwidth digit '０' (U+FF10) at index 7,696, corrupting output.
+        count = 7710
+        text = " ".join("1.234" for _ in range(count)) + " ve 5 elma"
+        result = TurkishNormalizer().normalize_detailed(text, ambiguity_policy="preserve")
+        assert not result.complete
+        assert len(result.issues) == count
+        assert result.text == " ".join("1.234" for _ in range(count)) + " ve beş elma"
+
+    def test_normalize_detailed_preserve_with_existing_pua_characters(self):
+        text = "\ue000\ue100\ue001 Sürüm 1.234 ve 5 elma."
+        result = TurkishNormalizer().normalize_detailed(text, ambiguity_policy="preserve")
+        assert not result.complete
+        assert len(result.issues) == 1
+        assert result.text == "\ue000\ue100\ue001 Sürüm 1.234 ve beş elma."
+
+
+class TestProtectedDatesAndDenseInputs:
+    def test_interleaved_invalid_dates_ranges_and_numbers(self):
+        text = "31.04.2026 10-15 29.02.2025 3,5 2025-02-29 100 15.03.2024 2/3"
+        expected = (
+            "31.04.2026 on tire on beş 29.02.2025 üç virgül beş "
+            "2025-02-29 yüz on beş Mart iki bin yirmi dört iki bölü üç"
+        )
+        assert turkificate.turkificate(text) == expected
+
+    def test_dense_protected_dates_and_ranges(self):
+        parts = [f"31.04.2026 {i}-{i + 1} 2025-02-29 {i}" for i in range(1, 51)]
+        out = turkificate.turkificate(" ".join(parts))
+        assert out.count("31.04.2026") == 50
+        assert out.count("2025-02-29") == 50
+        assert "bir tire iki" in out
+        assert "elli tire elli bir" in out
+
+
+class TestTurkishUnicodeAndFastPathEdgeCases:
+    def test_turkish_unicode_and_compound_boundaries(self):
+        assert turkificate.turkificate("AR-GE ve AR-GEX ile MMLU-ProX ve Node.jsX") == (
+            "ar ge ve ey ar-GEX ile em em el yu-ProX ve Node.jsX"
+        )
+        assert turkificate.turkificate("Garanti\t  BBVA ve Burger\nKing") == (
+            "Garanti bebevea ve börgır king"
+        )
+        # Turkish dotted capital İ must never crash CompanyNormalizer
+        assert turkificate.normalize_companies("İntel ve Google") == "İntel ve gugıl"
+
+    def test_unicode_decimal_digits_are_still_normalized(self):
+        assert turkificate.turkificate("٣ elma") == "üç elma"
+
+    def test_custom_lexicon_introducing_digits_triggers_numeric_normalizers(self):
+        tn = TurkishNormalizer(lexicon={"kod": "123"})
+        assert tn.normalize("kod elma") == "yüz yirmi üç elma"
+
+    def test_custom_normalizer_introducing_digits_in_pipeline(self):
+        class InjectDigits(turkificate.Normalizer):
+            name = "inject_digits"
+
+            def apply(self, text: str) -> str:
+                return text.replace("SAYI", "42")
+
+        pipe = turkificate.Pipeline([
+            InjectDigits(),
+            turkificate.get_registry()["numbers"](),
+        ])
+        assert pipe("değer SAYI oldu") == "değer kırk iki oldu"
+
+    def test_whitespace_punctuation_edge_cases(self):
+        assert turkificate.turkificate("  a  ,  b .  c !  ") == "a, b. c!"
+        assert turkificate.turkificate("\t , a\u00a0.\n") == ", a."
+        assert turkificate.turkificate("   ") == ""
+
+    def test_roman_boundary_guards(self):
+        assert turkificate.turkificate("IV.") == "IV."
+        assert turkificate.turkificate("I. Dünya Savaşı") == "birinci Dünya Savaşı"
+        assert turkificate.turkificate("XX. YY") == "yirminci YY"
+
+
+class TestASRAndITNEdgeCases:
+    @pytest.mark.parametrize("spoken,written", [
+        ("YÜZDE ON BEŞ", "%15"),
+        ("SAAT ON SEKİZ ONDA", "SAAT 18.10'DA"),
+        ("EKSİ ON DERECE", "-10 DERECE"),
+        ("YİRMİNCİ YÜZYIL", "20. YÜZYIL"),
+        ("Yirminci yüzyıl", "20. yüzyıl"),
+        ("BİR OCAK", "1 OCAK"),
+        ("artı doksan beş yüz on beş", "+90 515"),
+        ("çift, sıfır beş", "005"),
+        ("sıfır sıfır dört", "004"),
+        ("altı, bir, dokuz, sekiz", "6, 1, 9, 8"),
+        ("T L ve E F T ile A Ş", "TL ve EFT ile A Ş"),
+        ("es em es ile de ne es, ne es em es", "SMS ile DNS, ne SMS"),
+        ("ay di dört ve ay di üçe", "ID.4 ve ID.3'e"),
+        ("Golf bir beş TSI ve bir buçuk TSI", "Golf 1.5 TSI ve 1.5 TSI"),
+        ("bir nokta beş ve sıfır virgül beş", "1.5 ve 0,5"),
+        ("edirne rize denizli kuyruklu a superonline nokta com nokta tr", "erd@superonline.com.tr"),
+        ("altmışlı yıllar ve bin dokuz yüz seksenli yıllar", "60'lı yıllar ve 1980'li yıllar"),
+        ("on sekiz on gibi ve on beş yirmi gibi", "18.10 gibi ve 15 20 gibi"),
+    ])
+    def test_asr_itn_edge_cases(self, spoken, written):
+        assert turkificate.asr(spoken, case=False) == written
+
+    def test_proper_noun_suffixes_and_never_split(self):
+        assert turkificate.asr("ahmetle ankarada nihatın kadıköydeki abdulla nurdan", case=True) == (
+            "Ahmet'le Ankara'da Nihat'ın Kadıköy'deki abdulla nurdan"
+        )
+        assert turkificate.asr("ahmetle ankarada nihatın kadıköydeki", case=False) == (
+            "ahmet'le ankara'da nihat'ın kadıköy'deki"
+        )
+
+    def test_itn_words_merges_spans_and_confidence(self):
+        from turkificate.itn import itn_words
+
+        words = [
+            {"word": "bin", "start": 0.0, "end": 0.3, "confidence": 0.9},
+            {"word": "iki", "start": 0.3, "end": 0.5, "confidence": 0.7},
+            {"word": "yüz", "start": 0.5, "end": 0.8, "confidence": 0.8},
+            {"word": "lira", "start": 0.8, "end": 1.1, "confidence": 0.95},
+        ]
+        out = itn_words(words)
+        assert out == [
+            {"word": "1200", "start": 0.0, "end": 0.8, "confidence": 0.7},
+            {"word": "lira", "start": 0.8, "end": 1.1, "confidence": 0.95},
+        ]
