@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "turkificate"
-version = "0.3.1"
+version = "0.3.2"
 description = "Turkish text normalization for TTS (written -> spoken) and ASR (spoken -> written): numbers, dates, times, currency and more"
 readme = "README.md"
 requires-python = ">=3.9"

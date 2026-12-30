@@ -41,7 +41,7 @@ from .pipeline import ALL, DEFAULT_ORDER, Pipeline, TurkishNormalizer
 from .results import NormalizationAmbiguityError, NormalizationIssue, NormalizationResult
 from .asr import asr, asr_digits, inverse_normalize
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 __all__ = [
     # Main interface

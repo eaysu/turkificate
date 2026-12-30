@@ -578,7 +578,9 @@ class CurrencyNormalizer(Normalizer):
             minor = int((fractional + "00")[:2])
             if minor:
                 minor_words = {"lira": "kuruş", "dolar": "sent", "avro": "sent", "sterlin": "peni"}
-                parts.extend([integer_to_words(minor), minor_words.get(currency, "kuruş")])
+                minor_part = [integer_to_words(minor), minor_words.get(currency, "kuruş")]
+                # '0,85 TL' -> 'seksen beş kuruş' (was 'sıfır lira seksen beş kuruş')
+                parts = minor_part if int(major or "0") == 0 else parts + minor_part
         return inflect_tail(" ".join(parts), suffix)
 
     def apply(self, text):

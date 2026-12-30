@@ -208,6 +208,8 @@ AI_MODEL_TERMS = {
 }
 
 TECHNOLOGICAL_TERMS = {
+    "AR-GE": "ar ge",          # longer than "AR", so it wins: not 'ey ar-GE'
+    "Ar-Ge": "ar ge",
     "API": "ey pi ay",
     "SDK": "es di key",
     "CLI": "si el ay",

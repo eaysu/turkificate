@@ -455,3 +455,26 @@ class TestSpokenSuffixes:
     ])
     def test_round_trip(self, written):
         assert turkificate.asr(turkificate.turkificate(written), case=False) == written
+
+
+class TestClockBeforeNumber:
+    def test_suffixed_time_then_number(self):
+        assert turkificate.asr("bugün saat dokuz kırk beşte bin iki yüz kırk yedi lira ödedik", case=False) == (
+            "bugün saat 9.45'te 1247 lira ödedik")
+
+    def test_unsuffixed_time_before_number_stays(self):
+        # 'saat 9 45 12' may be a number being read out: left as it is
+        assert turkificate.asr("saat dokuz kırk beş on iki", case=False) == "saat 9 45 12"
+
+
+class TestTTSFixes032:
+    def test_ar_ge(self):
+        assert turkificate.turkificate("AR-GE projesi") == "ar ge projesi"
+        assert turkificate.turkificate("Ar-Ge merkezi") == "ar ge merkezi"
+        assert turkificate.turkificate("AR gözlük") == "ey ar gözlük"          # augmented reality still read as before
+
+    def test_zero_lira(self):
+        assert turkificate.turkificate("Bakiyeniz 0,85 TL'nin altına düştü.") == "Bakiyeniz seksen beş kuruşun altına düştü."
+        assert turkificate.turkificate("0,50 $") == "elli sent"
+        assert turkificate.turkificate("0 TL") == "sıfır lira"
+        assert turkificate.turkificate("1,50 TL") == "bir lira elli kuruş"

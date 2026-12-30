@@ -28,6 +28,8 @@ def tidy(out, spoken):
             out = re.sub(rf"(?<![\w.,'])(?<!\d )([Bb]ir) {w} (?=\d{{1,3}}(?![\w])(?! \d))", rf"1{s}", out)
             # the whole part may be any length: '1499 virgül 50' -> '1499,50' (was 1-3 digits only)
             out = re.sub(rf"(?<![\w.,'])(?<!\d )(\d{{1,12}}) {w} (?=\d{{1,3}}(?![\w])(?! \d))", rf"\1{s}", out)
+    # a suffixed minute ends the time, so a number may follow ('saat 9 45'te 1247 lira' -> "saat 9.45'te 1247 lira")
+    out = re.sub(r"\b(saat|saati) " + CLOCK + r"('[a-zçğıöşü]+)(?![\w'])", r"\1 \2.\3\4", out, flags=re.I)
     out = re.sub(r"\b(saat|saati) " + CLOCK + SUF + r"(?! \d)", r"\1 \2.\3\4", out, flags=re.I)
     out = re.sub(r"(?<![\d.,'] )(?<![\w.,'])" + CLOCK + AROUND, _around, out)
     return re.sub(r"(?<![\w.'])(?<!\b\w )([abcçdfghjklmnpqrsştvwxyz]) (\d{1,2})" + SUF + r"(?! \d| [a-zçğıöşü]\b)",
