@@ -37,6 +37,38 @@ turkificate.turkificate("Dr. Ahmet 15.03.2024'te %25 indirimle 1.250 TL ödedi."
 > The **output** is intentionally Turkish (e.g. `yüz`, `bin`, `Mart`) — that is the
 > whole point of the library. Only the **code, API and docs** are in English.
 
+## ASR mode (spoken -> written)
+
+The reverse direction, for speech recognition output: number words become digits, and
+percentages, times, dates, phone numbers and e-mail addresses take their written form.
+
+```python
+import turkificate
+
+turkificate.asr("akışlı model bir virgül yirmi sekiz saniye ile çalışıyor")
+# "Akışlı model 1,28 saniye ile çalışıyor"
+
+turkificate.asr("bin dört yüz doksan dokuz virgül elli liralık işlem")
+# "1499,50 liralık işlem"
+
+turkificate.asr("saat dokuz kırk beşte ankarada buluşalım")
+# "Saat 9.45'te Ankara'da buluşalım"
+
+turkificate.asr("yüzde on beş indirim", case=False)    # no capitals added
+# "%15 indirim"
+
+turkificate.asr_digits("doksan yüz yirmi üç")          # scoring form, digit by digit
+# "9 0 1 2 3"
+```
+
+`inverse_normalize()` is an alias of `asr()`. A lone `bir` stays a word ("bir şey"), and
+punctuation is not added. Numbers written by `turkificate()` read back to the same digits:
+`asr(turkificate("1499,50"), case=False) == "1499,50"`.
+
+The inverse normalizer (`itn.py`, `itn_names.py`) comes from the
+[balbal](https://github.com/erayyap/balbal) package, version 0.9.0, under the Apache License 2.0
+(see [LICENSE-APACHE](LICENSE-APACHE) and [NOTICE](NOTICE)).
+
 ## Selecting concepts
 
 ```python
@@ -249,4 +281,5 @@ trusted publishers.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The ASR-mode files `itn.py` and `itn_names.py` are
+Apache-2.0 — see [LICENSE-APACHE](LICENSE-APACHE) and [NOTICE](NOTICE).

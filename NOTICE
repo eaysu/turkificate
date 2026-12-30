@@ -1,0 +1,7 @@
+turkificate
+Copyright (c) Enes Aysu. MIT License (LICENSE).
+
+itn.py and itn_names.py are copied unchanged from the balbal Python package, version 0.9.0
+(https://github.com/erayyap/balbal), Copyright the balbal authors, licensed under the
+Apache License 2.0 (LICENSE-APACHE). Only this code is used; the balbal models are not part of turkificate.
+itn_tidy.py and asr.py are part of turkificate (MIT).

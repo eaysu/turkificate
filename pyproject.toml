@@ -4,18 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "turkificate"
-version = "0.2.1"
-description = "A Turkish text normalization library (numbers, dates, times, abbreviations, currency, and more)"
+version = "0.3.0"
+description = "Turkish text normalization for TTS (written -> spoken) and ASR (spoken -> written): numbers, dates, times, currency and more"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = { text = "MIT AND Apache-2.0" }
 authors = [{ name = "Enes" }]
-keywords = ["turkish", "nlp", "text-normalization", "tts", "normalization"]
+keywords = ["turkish", "nlp", "text-normalization", "tts", "asr", "inverse-text-normalization", "normalization"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Natural Language :: Turkish",
     "Topic :: Text Processing :: Linguistic",
     "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
 ]
 dependencies = []   # pure standard library — no external dependencies
 
@@ -23,9 +24,9 @@ dependencies = []   # pure standard library — no external dependencies
 dev = ["pytest>=7"]
 
 [project.urls]
-Homepage = "https://github.com/<kullanici-adi>/turkificate"
-Repository = "https://github.com/<kullanici-adi>/turkificate"
-Issues = "https://github.com/<kullanici-adi>/turkificate/issues"
+Homepage = "https://github.com/eaysu/turkificate"
+Repository = "https://github.com/eaysu/turkificate"
+Issues = "https://github.com/eaysu/turkificate/issues"
 
 [tool.setuptools]
 packages = ["turkificate"]

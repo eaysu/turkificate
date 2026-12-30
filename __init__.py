@@ -8,6 +8,11 @@ Quick start
 
 ``turkificate()`` is the main function; ``normalize()`` is a kept alias.
 
+ASR mode (the reverse: spoken -> written)
+-----------------------------------------
+>>> turkificate.asr("bir virgül yirmi sekiz saniye")
+'1,28 saniye'
+
 Selecting concepts
 -------------------
 >>> tn = turkificate.TurkishNormalizer(features=["numbers", "dates"])
@@ -34,8 +39,9 @@ from .numbers import (
 )
 from .pipeline import ALL, DEFAULT_ORDER, Pipeline, TurkishNormalizer
 from .results import NormalizationAmbiguityError, NormalizationIssue, NormalizationResult
+from .asr import asr, asr_digits, inverse_normalize
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 __all__ = [
     # Main interface
@@ -44,6 +50,10 @@ __all__ = [
     "turkificate",
     "normalize",
     "normalize_with_lexicon",
+    # ASR mode (spoken -> written)
+    "asr",
+    "inverse_normalize",
+    "asr_digits",
     "DEFAULT_ORDER",
     "ALL",
     "NormalizationResult",

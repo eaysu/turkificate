@@ -306,3 +306,44 @@ class TestAdvancedNormalization:
             normalizer.normalize_detailed("Sürüm 1.234 hazır.", ambiguity_policy="reject")
         with pytest.raises(ValueError):
             normalizer.normalize_detailed("1", ambiguity_policy="unknown")
+
+
+class TestASRMode:
+    """ASR mode: spoken -> written, the reverse of turkificate()."""
+
+    def test_decimals(self):
+        assert turkificate.asr("bir virgül yirmi sekiz saniye") == "1,28 saniye"
+        assert turkificate.asr("bin dört yüz doksan dokuz virgül elli liralık") == "1499,50 liralık"
+        assert turkificate.asr("sıfır virgül beş") == "0,5"
+        assert turkificate.asr("bir virgül beş milyon lira") == "1,5 milyon lira"
+
+    def test_bir_as_a_word_stays(self):
+        assert turkificate.asr("ben bir virgül koydum") == "Ben bir virgül koydum"
+        assert turkificate.asr("bir şey söyleyeceğim", case=False) == "bir şey söyleyeceğim"
+
+    def test_percent_time_and_names(self):
+        assert turkificate.asr("yüzde on beş indirim") == "%15 indirim"
+        assert turkificate.asr("saat dokuz kırk beşte ankarada buluşalım") == "Saat 9.45'te Ankara'da buluşalım"
+
+    def test_email_keeps_lowercase(self):
+        assert turkificate.asr("burak nokta çelik at gmail nokta com") == "burak.celik@gmail.com"
+
+    def test_case_off(self):
+        assert turkificate.asr("iki bin yirmi dört yılında", case=False) == "2024 yılında"
+
+    def test_empty(self):
+        assert turkificate.asr("") == ""
+        assert turkificate.asr("   ") == ""
+
+    def test_digits_scoring_form(self):
+        assert turkificate.asr_digits("doksan yüz yirmi üç") == "9 0 1 2 3"
+        assert turkificate.asr_digits("dokuz sıfır bir iki üç") == "9 0 1 2 3"
+
+    def test_alias(self):
+        assert turkificate.inverse_normalize is turkificate.asr
+
+    @pytest.mark.parametrize("written", [
+        "1,28", "1499,50", "999,90", "0,5", "3,14", "2,05", "15453,82", "42", "1995", "250", "%15", "%12,5",
+    ])
+    def test_round_trip(self, written):
+        assert turkificate.asr(turkificate.turkificate(written), case=False) == written

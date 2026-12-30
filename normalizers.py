@@ -6,6 +6,8 @@ their own digits, so no double conversion happens.
 Email/URL normalizers run first so the symbol normalizer never sees raw @ or dots.
 """
 
+from __future__ import annotations
+
 import re
 from collections.abc import Mapping
 from datetime import date
